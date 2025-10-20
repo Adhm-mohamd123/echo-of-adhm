@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Echo of Adhm — لعبة خفيفة</title>
+<style>
+  :root{--bg:#081021;--orb:#7ef9ff;--frag:#ffd36e;--text:#dfe7ff}
+  html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+  body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#02040a 0%, var(--bg) 100%);color:var(--text)}
+  #gameWrap{width:100%;max-width:900px;height:90vh;max-height:760px;background:rgba(255,255,255,0.02);border-radius:12px;padding:12px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px}
+  #topBar{display:flex;justify-content:space-between;align-items:center}
+  #title{font-weight:700}
+  #canvas{flex:1;border-radius:8px;background:linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.55));display:block; width:100%}
+  .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:6px 10px;border-radius:8px;color:var(--text);cursor:pointer}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+  .panel{pointer-events:auto;background:rgba(2,6,12,0.9);padding:18px;border-radius:10px;color:var(--text);max-width:720px;text-align:center}
+  .hint{opacity:0.8;font-size:13px;margin-top:8px}
+  footer{font-size:12px;opacity:0.7;text-align:center;margin-top:6px}
+  @media (max-width:600px){#gameWrap{height:94vh;padding:8px}}
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <div id="topBar">
+    <div id="title">Echo of Adhm</div>
+    <div>
+      <button id="restart" class="btn">إعادة</button>
+      <button id="mute" class="btn">كتم</button>
+    </div>
+  </div>
+  <canvas id="canvas"></canvas>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+    <div>المستوى: <span id="level">1</span></div>
+    <div>الذكريات: <span id="collected">0</span>/<span id="needed">5</span></div>
+  </div>
+  <footer>Created by Adhm Mohamd Marzok</footer>
+</div>
+
+<!-- Overlay panels -->
+<div id="overlay" style="display:none">
+  <div class="panel" id="panel">
+    <h2 id="panelTitle">Echo of Adhm</h2>
+    <p id="panelText">تحكم بكُرة ضوئية صغيرة. اجمع شظايا الذاكرة لسداد وعي أدهم.</p>
+    <div style="margin-top:12px">
+      <button id="startBtn" class="btn">ابدأ اللعبة</button>
+    </div>
+    <div class="hint">حركات اللمس: اسحب لتحريك — على الحاسب: مفاتيح الأسهم أو WASD</div>
+  </div>
+</div>
+
+<script>
+/*
+  لعبة خفيفة HTML5 Canvas
+  - تصميم خفيف للـ mobile & desktop
+  - جمع "شظايا ذاكرة" في مستويات متعددة
+  - يعرض اسم Adhm Mohamd Marzok بنهاية اللعبة
+*/
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W = canvas.width = canvas.clientWidth;
+let H = canvas.height = canvas.clientHeight;
+
+function resize() {
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  W = canvas.width; H = canvas.height;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// UI elements
+const overlay = document.getElementById('overlay');
+const panelTitle = document.getElementById('panelTitle');
+const panelText = document.getElementById('panelText');
+const startBtn = document.getElementById('startBtn');
+const restartBtn = document.getElementById('restart');
+const muteBtn = document.getElementById('mute');
+const levelEl = document.getElementById('level');
+const collectedEl = document.getElementById('collected');
+const neededEl = document.getElementById('needed');
+
+let soundOn = true;
+muteBtn.addEventListener('click', ()=> { soundOn = !soundOn; muteBtn.textContent = soundOn ? 'كتم' : 'تشغيل'; });
+
+// Simple WebAudio beeps
+const audioCtx = (typeof AudioContext !== 'undefined') ? new AudioContext() : null;
+function beep(freq=440, dur=0.08, vol=0.06){
+  if(!audioCtx || !soundOn) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.value = vol;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+  setTimeout(()=>o.stop(), dur*1000 + 20);
+}
+
+// Game state
+let keys = {};
+window.addEventListener('keydown', e=>keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e=>keys[e.key.toLowerCase()] = false);
+
+// Touch / drag controls
+let touchX = null;
+canvas.addEventListener('touchstart', e=> {
+  const t = e.touches[0]; touchX = t.clientX;
+});
+canvas.addEventListener('touchmove', e=> {
+  const t = e.touches[0]; touchX = t.clientX;
+});
+canvas.addEventListener('touchend', ()=> touchX = null);
+
+// Basic player
+class Player {
+  constructor(){
+    this.r = Math.max(10, Math.min(W, H) * 0.03);
+    this.x = this.r + 20;
+    this.y = H/2;
+    this.vx = 0; this.vy = 0;
+    this.speed = Math.max(2.2, Math.min(W,H)/200);
+    this.color = '#7ef9ff';
+  }
+  update(dt){
+    // controls: keyboard or touch
+    let ax=0, ay=0;
+    if(keys['arrowleft']||keys['a']) ax -= 1;
+    if(keys['arrowright']||keys['d']) ax += 1;
+    if(keys['arrowup']||keys['w']) ay -= 1;
+    if(keys['arrowdown']||keys['s']) ay += 1;
+    if(touchX !== null){
+      const targetX = (touchX - canvas.getBoundingClientRect().left);
+      ax = (targetX > this.x) ? 0.6 : -0.6;
+    }
+    // simple movement with damping
+    this.vx += ax * this.speed;
+    this.vy += ay * this.speed;
+    this.vx *= 0.85; this.vy *= 0.85;
+    this.x += this.vx * dt * 60;
+    this.y += this.vy * dt * 60;
+    // bounds
+    this.x = Math.max(this.r, Math.min(W - this.r, this.x));
+    this.y = Math.max(this.r, Math.min(H - this.r, this.y));
+  }
+  draw(){
+    // glow
+    ctx.beginPath();
+    const grad = ctx.createRadialGradient(this.x,this.y,this.r*0.2,this.x,this.y,this.r*3);
+    grad.addColorStop(0,'rgba(126,249,255,0.65)');
+    grad.addColorStop(1,'rgba(126,249,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.arc(this.x,this.y,this.r*2.2,0,Math.PI*2); ctx.fill();
+    // core
+    ctx.beginPath();
+    ctx.fillStyle = this.color;
+    ctx.arc(this.x,this.y,this.r,0,Math.PI*2); ctx.fill();
+  }
+}
+
+// Memory fragment
+class Fragment {
+  constructor(x,y){ this.x=x; this.y=y; this.r=10 + Math.random()*8; this.collected=false; }
+  draw(){
+    if(this.collected) return;
+    // small rotating shard
+    ctx.save();
+    ctx.translate(this.x,this.y);
+    ctx.rotate((Date.now()%2000)/2000 * Math.PI*2);
+    ctx.beginPath();
+    ctx.moveTo(0,-this.r);
+    ctx.lineTo(this.r*0.6,0);
+    ctx.lineTo(0,this.r);
+    ctx.lineTo(-this.r*0.6,0);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd36e';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// Simple obstacle (data wall)
+class Wall {
+  constructor(x,y,w,h){ this.x=x; this.y=y; this.w=w; this.h=h; }
+  draw(){
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    ctx.fillRect(this.x,this.y,this.w,this.h);
+    // glitch lines
+    for(let i=0;i<4;i++){
+      ctx.fillStyle = 'rgba(255,255,255,0.02)';
+      ctx.fillRect(this.x + Math.random()*this.w, this.y + Math.random()*this.h, 2, 1);
+    }
+  }
+  collides(player){
+    return !(player.x + player.r < this.x || player.x - player.r > this.x + this.w || player.y + player.r < this.y || player.y - player.r > this.y + this.h);
+  }
+}
+
+// Levels
+function makeLevel(seed){
+  // seed controls number of fragments and walls; keep small and light
+  const fragCount = 3 + seed; // increases each level
+  const frags = [];
+  const walls = [];
+  for(let i=0;i<fragCount;i++){
+    const x = W*0.25 + Math.random()*W*0.6;
+    const y = 60 + Math.random()*(H-120);
+    frags.push(new Fragment(x,y));
+  }
+  // add a couple of walls
+  const wallCount = Math.min(3, seed);
+  for(let i=0;i<wallCount;i++){
+    const w = 40 + Math.random()*120;
+    const h = 20 + Math.random()*200;
+    const x = W*0.33 + Math.random()*W*0.5;
+    const y = Math.random()*(H - h - 40) + 20;
+    walls.push(new Wall(x,y,w,h));
+  }
+  return {frags, walls, needed: fragCount};
+}
+
+// Game variables
+let player = new Player();
+let lvl = 1;
+let levelData = makeLevel(lvl);
+let collected = 0;
+let lastTime = performance.now();
+let running = false;
+let finished = false;
+
+levelEl.textContent = lvl;
+collectedEl.textContent = collected;
+neededEl.textContent = levelData.needed;
+
+function resetGame(){
+  player = new Player();
+  lvl = 1;
+  levelData = makeLevel(lvl);
+  collected = 0;
+  finished = false;
+  levelEl.textContent = lvl;
+  collectedEl.textContent = collected;
+  neededEl.textContent = levelData.needed;
+  showOverlay(false);
+}
+restartBtn.addEventListener('click', resetGame);
+
+function showOverlay(show, title='Echo of Adhm', text='تحكم بكُرة ضوئية صغيرة. اجمع الذكريات لتعيد وعي أدهم.'){
+  overlay.style.display = show ? 'flex' : 'none';
+  panelTitle.textContent = title;
+  panelText.textContent = text;
+}
+startBtn.addEventListener('click', ()=>{
+  running = true;
+  overlay.style.display = 'none';
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+// collision helper
+function dist(a,b,c,d){return Math.hypot(a-c,b-d)}
+
+// Main loop
+function update(){
+  const now = performance.now();
+  const dt = (now - lastTime)/1000;
+  lastTime = now;
+  if(running && !finished){
+    player.update(dt);
+    // check walls
+    for(const w of levelData.walls){
+      if(w.collides(player)){
+        // simple pushback
+        // push out by moving player opposite direction
+        if(player.x < w.x) player.x = Math.max(player.r, w.x - player.r - 1);
+        else if(player.x > w.x + w.w) player.x = Math.min(W - player.r, w.x + w.w + player.r + 1);
+        if(player.y < w.y) player.y = Math.max(player.r, w.y - player.r - 1);
+        else if(player.y > w.y + w.h) player.y = Math.min(H - player.r, w.y + w.h + player.r + 1);
+      }
+    }
+    // check fragments
+    for(const f of levelData.frags){
+      if(!f.collected && dist(player.x,player.y,f.x,f.y) < player.r + f.r){
+        f.collected = true; collected++; collectedEl.textContent = collected;
+        beep(880,0.06,0.06);
+      }
+    }
+    // level complete?
+    if(collected >= levelData.needed){
+      // move to next level or finish
+      running = false;
+      if(lvl >= 4){
+        // final scene
+        finished = true;
+        showOverlay(true, 'استدعاء الوعي', نجحت في جمع شظايا الذاكرة. يظهر اسم المخترع: Adhm Mohamd Marzok,);
+        panelText.innerHTML += '<br><strong style="display:block;margin-top:10px">Created by Adhm Mohamd Marzok</strong>';
+        startBtn.textContent = 'العب مرّة أخرى';
+        startBtn.onclick = ()=> { resetGame(); showOverlay(false); running=true; };
+        beep(550,0.16,0.08); beep(660,0.18,0.06);
+      } else {
+        lvl++;
+        levelEl.textContent = lvl;
+        // transition text with a short message (simulate voice)
+        showOverlay(true, جزء من ذاكرة أدهم — مستوى ${lvl}, "I am Adhm Mohamd Marzok... the mind never dies.");
+        startBtn.textContent = 'التالي';
+        startBtn.onclick = ()=> {
+          collected = 0;
+          levelData = makeLevel(lvl);
+          player = new Player();
+          levelEl.textContent = lvl;
+          collectedEl.textContent = collected;
+          neededEl.textContent = levelData.needed;
+          running = true;
+          overlay.style.display = 'none';
+        };
+      }
+    }
+  }
+  render();
+  requestAnimationFrame(update);
+}
+
+// Draw everything
+function render(){
+  ctx.clearRect(0,0,W,H);
+  // background grid
+  ctx.save();
+  ctx.globalAlpha = 0.06;
+  ctx.fillStyle = '#00ffea';
+  for(let x=0;x<W;x+=24) ctx.fillRect(x, 0, 1, H);
+  for(let y=0;y<H;y+=24) ctx.fillRect(0, y, W, 1);
+  ctx.restore();
+
+  // draw walls
+  for(const w of levelData.walls) w.draw();
+
+  // draw fragments
+  for(const f of levelData.frags) f.draw();
+
+  // draw player
+  player.draw();
+
+  // HUD hints
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(8,8,220,36);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '13px system-ui,Arial';
+  ctx.fillText('تحكم: WASD أو أسهم أو لمس', 16, 32);
+}
+
+// initial overlay
+showOverlay(true, 'Echo of Adhm', 'لعبة ألغاز ومغامرة خفيفة. اجمع شظايا ذاكرة أدهم لتعيد وعيه.');
+startBtn.onclick = ()=>{
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  running = true; overlay.style.display = 'none';
+};
+
+// Start loop
+requestAnimationFrame(update);
+
+// Small safeguard: pause if tab inactive to save CPU
+document.addEventListener('visibilitychange', ()=> {
+  if(document.hidden) running = false;
+});
+
+</script>
+</body>
+</html>
