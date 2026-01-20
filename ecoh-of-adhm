@@ -45,7 +45,7 @@
     <div style="margin-top:12px">
       <button id="startBtn" class="btn">ابدأ اللعبة</button>
     </div>
-    <div class="hint">حركات اللمس: اسحب لتحريك — على الحاسب: مفاتيح الأسهم أو WASD</div>
+    <div class="hint">حركات اللمس: web map — على الحاسب: مفاتيح الأسهم أو WASD</div>
   </div>
 </div>
 
@@ -291,7 +291,7 @@ function update(){
       if(lvl >= 4){
         // final scene
         finished = true;
-        showOverlay(true, 'استدعاء الوعي', نجحت في جمع شظايا الذاكرة. يظهر اسم المخترع: Adhm Mohamd Marzok,);
+        showOverlay(true, 'name: Adhm Mohamd Marzok,);
         panelText.innerHTML += '<br><strong style="display:block;margin-top:10px">Created by Adhm Mohamd Marzok</strong>';
         startBtn.textContent = 'العب مرّة أخرى';
         startBtn.onclick = ()=> { resetGame(); showOverlay(false); running=true; };
@@ -348,7 +348,7 @@ function render(){
 }
 
 // initial overlay
-showOverlay(true, 'Echo of Adhm', 'لعبة ألغاز ومغامرة خفيفة. اجمع شظايا ذاكرة أدهم لتعيد وعيه.');
+showOverlay(true, 'Echo of Adhm', game play.');
 startBtn.onclick = ()=>{
   if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
   running = true; overlay.style.display = 'none';
